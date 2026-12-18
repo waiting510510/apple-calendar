@@ -138,13 +138,34 @@ class WorkflowTests(unittest.TestCase):
         writes=[a['WFWorkflowActionParameters'] for a in actions if a['WFWorkflowActionIdentifier']==PREFIX+'documentpicker.save']
         self.assertEqual({w['WFFileDestinationPath'] for w in writes},{spec.UNDO_FILE,'Tocal-preferences-v2.txt',spec.CONNECTION_FILE})
         self.assertEqual({w['WFInput']['Value']['OutputName'] for w in writes if w['WFFileDestinationPath']==spec.UNDO_FILE},
-                         {'本批撤销记录','已撤销标记'})
+                         {'本批撤销记录','已撤销标记','启用标记','停用标记'})
         for a in actions:
             p=a['WFWorkflowActionParameters']
             if p.get('CustomOutputName')=='撤销条目':
                 inputs=p['WFTextActionText']['Value']['attachmentsByRange']
                 self.assertEqual([v['OutputName'] for v in inputs.values()][-1],'日程摘要值')
                 self.assertEqual(len(inputs),2)
+
+    def test_default_add_has_no_file_writes(self):
+        pattern=spec.UNDO_ENABLED.replace(r'\z',r'\Z')
+        for value in ('','disabled','false','enabled\n','unknown','1','2026-12-20 15:00|broken'):
+            self.assertNotRegex(value,pattern)
+        for value in ('enabled','done','2026-12-20 15:00|'+'a'*64):
+            self.assertRegex(value,pattern)
+        for options in ({},{'custom':True}):
+            stack=[]
+            saves=[]
+            for a in build(**options)['WFWorkflowActions']:
+                p=a['WFWorkflowActionParameters']
+                mode=p.get('WFControlFlowMode')
+                if mode==0:
+                    stack.append(p.get('WFInput',{}).get('Variable',{}).get('Value',{}).get('OutputName'))
+                if mode==2:
+                    stack.pop()
+                if a['WFWorkflowActionIdentifier']==PREFIX+'documentpicker.save' and '设置模式' not in stack:
+                    self.assertIn('允许保存撤销记录',stack)
+                    saves.append(p['CustomOutputName'])
+            self.assertEqual(saves,[] if options else ['更新撤销记录'])
 
     def test_control_center_undo(self):
         flow=build(undo=True)
