@@ -36,9 +36,50 @@ class WorkflowTests(unittest.TestCase):
         gets=[a['WFWorkflowActionParameters'] for a in actions if a['WFWorkflowActionParameters'].get('WFHTTPMethod')=='GET']
         self.assertEqual(len(gets),2)
         for get in gets:
-            self.assertEqual(get['WFURL'],spec.text(spec.RELEASE_ROOT+'version.txt'))
+            self.assertEqual(get['WFURL'],spec.text(spec.RELEASE_ROOT+'components.txt'))
             self.assertNotIn('WFHTTPHeaders',get)
             self.assertNotIn('OutputUUID',str(get))
+
+    def test_component_protocol(self):
+        def matches(regex,value):
+            return bool(re.search(regex.replace(r'\z',r'\Z'),value))
+        body=spec.manifest_text().strip()
+        self.assertTrue(matches(spec.MANIFEST_PATTERN,body))
+        for bad in [body+'\nmain=9.0.0',body+'|https://example.org',body[:-1],body.replace('undo=', 'other='),body.replace('settings=', 'settings=0')]:
+            self.assertFalse(matches(spec.MANIFEST_PATTERN,bad))
+        for key in spec.VERSION_FILES:
+            line=key+'=1.10.0|1.1.0|1.9.9'
+            for v,expected in [('1.10.0','same'),('1.1.0','update'),('1.9.9','update'),('1.11.0','other'),('0.9.9','other')]:
+                pair=v+'|'+line
+                self.assertEqual(matches(spec.SAME_PATTERN,pair),expected=='same')
+                self.assertEqual(matches(spec.UPGRADE_PATTERN,pair),expected=='update')
+            for v in spec.PREVIOUS[key]:
+                self.assertLess(tuple(map(int,v.split('.'))),tuple(map(int,spec.VERSIONS[key].split('.'))))
+        self.assertEqual(list(spec.COMPONENTS)[-1],'main')
+        self.assertEqual(spec.VERSIONS['main'],spec.VERSION)
+
+    def test_update_privacy_and_order(self):
+        actions=build()['WFWorkflowActions']
+        urls=[spec.RELEASE_ROOT+spec.quote(c+'.shortcut') for c in spec.COMPONENTS.values()]
+        first=next(i for i,x in enumerate(actions) if x['WFWorkflowActionParameters'].get('CustomOutputName')=='公开版本')
+        last=next(i for i,x in enumerate(actions) if x['WFWorkflowActionParameters'].get('WFAlertActionTitle')=='检查结束')
+        section=actions[first:last+1]
+        kinds=[a['WFWorkflowActionIdentifier'][len(PREFIX):] for a in section]
+        self.assertFalse(set(kinds)&{'getclipboard','runworkflow','documentpicker.save','removeevents','addnewevent'})
+        self.assertEqual(kinds.count('getmyworkflows'),1)
+        self.assertEqual(kinds.count('downloadurl'),1)
+        self.assertEqual(kinds.count('waittoreturn'),3)
+        self.assertEqual([a['WFWorkflowActionParameters']['WFInput'] for a in section if a['WFWorkflowActionIdentifier']==PREFIX+'openurl'],urls)
+        for a in section:
+            if a['WFWorkflowActionIdentifier']==PREFIX+'properties.workflow':
+                self.assertEqual(a['WFWorkflowActionParameters']['WFContentItemPropertyName'],'Name')
+        for component,flags in [('settings',{'launcher':True}),('undo',{'undo':True})]:
+            params=[x['WFWorkflowActionParameters'] for x in build(**flags)['WFWorkflowActions']]
+            marker=next(p for p in params if p.get('WFFileDestinationPath')==spec.VERSION_FILES[component])
+            value=next(p for p in params if p.get('UUID')==marker['WFInput']['Value']['OutputUUID'])
+            self.assertEqual(value['WFTextActionText'],spec.text(spec.VERSIONS[component]))
+            self.assertNotIn('OutputUUID',str(value))
+            self.assertEqual(params[0]['WFGetFilePath'],spec.VERSION_FILES[component])
 
     def test_independent_connection(self):
         a=build(connection=True)['WFWorkflowActions']
@@ -77,7 +118,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual({v['OutputName'] for v in parts.values()}, {'模型','默认提醒','发送偏好','写入选项'})
         writes = [a['WFWorkflowActionParameters'] for a in actions
                   if a['WFWorkflowActionIdentifier']==PREFIX+'documentpicker.save']
-        self.assertEqual({w['WFInput']['Value']['OutputName'] for w in writes if w['WFFileDestinationPath'] != spec.UNDO_FILE},{'偏好内容','未配置标记','连接开关'})
+        self.assertEqual({w['WFInput']['Value']['OutputName'] for w in writes if w['WFFileDestinationPath'] != spec.UNDO_FILE},{'偏好内容','未配置标记','连接开关','settings登记值'})
         self.assertEqual(named['未配置标记']['WFTextActionText']['Value']['string'],'reset')
         self.assertEqual(named['重置偏好']['WFFileDestinationPath'],named['保存偏好']['WFFileDestinationPath'])
         for provider in PROVIDERS:
@@ -123,7 +164,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(p[pos('不额外提醒')]['WFTextActionText']['Value']['string'],'-1')
         for item in a:
             if item['WFWorkflowActionIdentifier']==PREFIX+'openurl':
-                self.assertIn(unquote(item['WFWorkflowActionParameters']['WFInput']),['shortcuts://open-shortcut?name='+spec.MAIN_NAME,spec.RELEASE_ROOT+'Tocal 日程.shortcut'])
+                self.assertIn(unquote(item['WFWorkflowActionParameters']['WFInput']),['shortcuts://open-shortcut?name='+spec.MAIN_NAME,*[spec.RELEASE_ROOT+t+'.shortcut' for t in spec.COMPONENTS.values()]])
         self.assertEqual(build(launcher=True)['WFWorkflowName'],'Tocal 偏好设置')
         self.assertEqual(build(undo=True)['WFWorkflowName'],'Tocal 撤销')
 
@@ -136,7 +177,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotRegex(sample,pattern)
         actions=build()['WFWorkflowActions']+build(launcher=True)['WFWorkflowActions']
         writes=[a['WFWorkflowActionParameters'] for a in actions if a['WFWorkflowActionIdentifier']==PREFIX+'documentpicker.save']
-        self.assertEqual({w['WFFileDestinationPath'] for w in writes},{spec.UNDO_FILE,'Tocal-preferences-v2.txt',spec.CONNECTION_FILE})
+        self.assertEqual({w['WFFileDestinationPath'] for w in writes},{spec.UNDO_FILE,'Tocal-preferences-v2.txt',spec.CONNECTION_FILE,spec.VERSION_FILES['settings']})
         self.assertEqual({w['WFInput']['Value']['OutputName'] for w in writes if w['WFFileDestinationPath']==spec.UNDO_FILE},
                          {'本批撤销记录','已撤销标记','启用标记','停用标记'})
         for a in actions:
@@ -174,17 +215,16 @@ class WorkflowTests(unittest.TestCase):
         a=flow['WFWorkflowActions']
         names=[x['WFWorkflowActionIdentifier'][len(PREFIX):] for x in a]
         self.assertFalse(set(names) & {'runworkflow','openurl','getclipboard','downloadurl','addnewevent','ask'})
-        self.assertEqual(names.count('documentpicker.open'),1)
-        self.assertEqual(names.count('documentpicker.save'),1)
-        self.assertEqual(a[0]['WFWorkflowActionParameters']['WFGetFilePath'],spec.UNDO_FILE)
-        self.assertEqual(a[names.index('documentpicker.save')]['WFWorkflowActionParameters']['WFFileDestinationPath'],spec.UNDO_FILE)
+        for op,field in [('documentpicker.open','WFGetFilePath'),('documentpicker.save','WFFileDestinationPath')]:
+            self.assertEqual([x['WFWorkflowActionParameters'][field] for x in a if x['WFWorkflowActionIdentifier']==PREFIX+op],
+                             [spec.VERSION_FILES['undo'],spec.UNDO_FILE])
         self.assertEqual(names.count('removeevents'),1)
         i=names.index('removeevents')
         self.assertEqual(a[i-2]['WFWorkflowActionParameters']['CustomOutputName'],'明确删除')
         self.assertEqual(a[i-1]['WFWorkflowActionParameters']['WFCondition'],100)
         self.assertEqual(a[i]['WFWorkflowActionParameters']['WFInputEvents']['Value']['OutputName'],'已核对批次')
         self.assertFalse(a[i]['WFWorkflowActionParameters']['WFCalendarIncludeFutureEvents'])
-        self.assertLess(i,names.index('documentpicker.save'))
+        self.assertLess(i,len(names)-1-names[::-1].index('documentpicker.save'))
 
     def test_undo_confirmation(self):
         main=build()['WFWorkflowActions']

@@ -7,7 +7,7 @@
 | 设备 | 下载 | 使用说明 |
 | --- | --- | --- |
 | Mac · macOS 14 及以上 | [下载通用安装包](https://github.com/waiting510510/apple-calendar/releases/download/v1.2.0/Tocal-1.2.0-universal.dmg) · [SHA-256](https://github.com/waiting510510/apple-calendar/releases/download/v1.2.0/Tocal-1.2.0-universal.dmg.sha256) | [安装与首次打开](Tocal/README.md) |
-| iPhone · 快捷指令 1.0.1 | [添加 Tocal 日程](https://raw.githubusercontent.com/waiting510510/apple-calendar/main/integrations/ios-shortcut/release/Tocal%20日程.shortcut) | [配置、手势与更新](integrations/ios-shortcut/README.md) |
+| iPhone · 快捷指令 1.1.0 | [添加 Tocal 日程](https://raw.githubusercontent.com/waiting510510/apple-calendar/main/integrations/ios-shortcut/release/Tocal%20日程.shortcut) | [配置、手势与更新](integrations/ios-shortcut/README.md) |
 
 **Mac 安装包使用本地自签名，未经 Apple 公证。** 首次打开可能受到系统限制。请核对来源与校验值，或按 [构建说明](Tocal/README.md#构建和验证) 自行编译。
 
@@ -20,7 +20,7 @@
 
 想在保存前核对每条日程，请在「写入前确认」中选择「每次确认」。请检查预览是否为明天 15:00–16:00，提醒时间 14:45。只想试用时点取消即可。智能确认可能直接写入日历。
 
-**iPhone 从 1.0.0 升级**　先处理需要撤销的旧日程。更新「Tocal 日程」以及已安装的「Tocal 偏好设置」「Tocal 撤销」。保留「Tocal 模型连接」。如果密钥只填在主指令里，请先确认能再次取用。[查看升级步骤](integrations/ios-shortcut/README.md#如何更新)
+**iPhone 统一更新**　打开「Tocal 偏好设置 → 检查更新」。从 1.0.x 升级时，先替换主指令，再检查一次。新版只提示已安装的入口，每项可单独跳过。使用独立模型连接的用户请保留它。若密钥只填在主指令里，请先确认能再次取用。[查看升级步骤](integrations/ios-shortcut/README.md#如何更新)
 
 ## 常用操作
 

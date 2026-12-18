@@ -24,6 +24,7 @@ done
 mkdir -p release
 cp "$tmp"/Tocal*.shortcut release/
 python3 -c 'from build import VERSION;print(VERSION)' >release/version.txt
+python3 -c 'from build import manifest_text;print(manifest_text(),end="")' >release/components.txt
 cd release
 shasum -a 256 Tocal*.shortcut > SHA256SUMS
 shasum -a 256 -c SHA256SUMS
