@@ -1,0 +1,8 @@
+.env*
+.DS_Store
+dist/
+Tocal/Tocal
+*.p12
+*.pem
+__pycache__/
+*.log
