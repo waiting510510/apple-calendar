@@ -53,6 +53,24 @@ func checkParser() throws {
     precondition(full.isAllDay && posix.string(from:full.end) == "2026-12-18 00:00")
     full.setAllDay(false)
     precondition(posix.string(from:full.start) == "2026-12-17 09:00")
+    var preview = a
+    let fire = preview.reminderDate
+    preview.switchPreviewDay(true, prior: a)
+    precondition(preview.isAllDay && preview.reminderDate == fire && preview.reminderMinutes == -870)
+    preview.switchPreviewDay(false, prior: a)
+    precondition(preview.start == a.start && preview.end == a.end && preview.reminderMinutes == 30)
+    var multi = a
+    multi.end = cal.date(byAdding:.day,value:2,to:cal.startOfDay(for:a.start))!
+    preview = multi
+    preview.switchPreviewDay(true, prior: multi)
+    preview.switchPreviewDay(false, prior: multi)
+    precondition(preview.end == multi.end)
+    preview.suppressReminder = true
+    preview.switchPreviewDay(true, prior: multi)
+    precondition(preview.reminderDate == nil)
+    precondition(ReminderOptions.minutes == [0,5,10,15,30,60,120,1440])
+    precondition(ReminderOptions.label(120) == "提前 2 小时")
+    precondition(ReminderOptions.label(1440) == "提前 1 天")
     print("All-day and explicit dates PASS")
     print("Parser and reminder tests PASS")
 }

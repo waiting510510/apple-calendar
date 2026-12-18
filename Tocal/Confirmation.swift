@@ -1,13 +1,26 @@
 import SwiftUI
 import AppKit
 
+enum ReminderOptions {
+    static let minutes = [0,5,10,15,30,60,120,1440]
+
+    static func label(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: return "开始时"
+        case 1440: return "提前 1 天"
+        case 60,120: return "提前 \(minutes / 60) 小时"
+        default: return "提前 \(minutes) 分钟"
+        }
+    }
+}
+
 enum ConfirmationMode: String, CaseIterable {
     case quick, smart, always
 
     var label: String {
         switch self {
         case .quick: return "极速"
-        case .smart: return "智能"
+        case .smart: return "智能确认"
         case .always: return "每次确认"
         }
     }
@@ -70,6 +83,33 @@ extension ParsedEvent {
         } else {
             start = cal.date(bySettingHour:9,minute:0,second:0,of:start)!
             end = cal.date(bySettingHour:10,minute:0,second:0,of:lastDay)!
+        }
+    }
+
+    var reminderDate: Date? {
+        guard let minutes = reminderMinutes, !suppressReminder else { return nil }
+        return start.addingTimeInterval(-TimeInterval(minutes) * 60)
+    }
+
+    // Only a manual conversion preserves the alarm shown on the timed preview.
+    mutating func switchPreviewDay(_ value: Bool, prior: ParsedEvent?) {
+        guard value != isAllDay else { return }
+        let alarm = reminderDate
+        setAllDay(value)
+        if !value, let prior {
+            let cal = Calendar.current
+            func restore(_ time: Date, on day: Date) -> Date {
+                let parts = cal.dateComponents([.hour,.minute], from:time)
+                return cal.date(bySettingHour:parts.hour!,minute:parts.minute!,second:0,of:day) ?? day
+            }
+            start = restore(prior.start, on:start)
+            end = restore(prior.end, on:end)
+            if end <= start || prior.end == cal.startOfDay(for:prior.end) {
+                end = cal.date(byAdding:.day,value:1,to:end)!
+            }
+        }
+        if let alarm, value || prior != nil || (reminderMinutes ?? 0) < 0 {
+            reminderMinutes = Int((start.timeIntervalSince(alarm) / 60).rounded())
         }
     }
 
@@ -188,15 +228,7 @@ struct EventReviewView: View {
                         TextField("标题", text: $event.title)
                         Toggle("全天", isOn:Binding(get:{event.isAllDay},set:{ value in
                             if value { timed = event }
-                            event.setAllDay(value)
-                            if !value, let prior = timed {
-                                let cal = Calendar.current
-                                let from = cal.dateComponents([.hour,.minute],from:prior.start)
-                                let to = cal.dateComponents([.hour,.minute],from:prior.end)
-                                event.start = cal.date(bySettingHour:from.hour!,minute:from.minute!,second:0,of:event.start)!
-                                event.end = cal.date(bySettingHour:to.hour!,minute:to.minute!,second:0,of:event.end)!
-                                if event.end <= event.start { event.end = cal.date(byAdding:.day,value:1,to:event.end)! }
-                            }
+                            event.switchPreviewDay(value, prior: timed)
                         })).toggleStyle(.switch)
                         DatePicker("开始", selection: Binding(get: { event.start }, set: { event.reschedule(to: $0) }),
                                    displayedComponents:event.isAllDay ? [.date] : [.date,.hourAndMinute])
@@ -210,13 +242,17 @@ struct EventReviewView: View {
                         TextField("备注", text: $event.notes, prompt: Text("可选"), axis: .vertical).lineLimit(1...4)
                     }
                     Section {
-                        Picker("提醒", selection: Binding(get: { event.reminderMinutes ?? -1 }, set: { n in
-                            event.suppressReminder = n < 0
-                            event.reminderMinutes = n < 0 ? nil : n
+                        Picker("提醒", selection: Binding<Int?>(get: { event.reminderMinutes }, set: { n in
+                            event.suppressReminder = n == nil
+                            event.reminderMinutes = n
                         })) {
-                            ForEach(Array(Set([-1,0,5,10,15,30,60,120,1440,event.reminderMinutes ?? -1])).sorted(), id: \.self) { n in
-                                Text(n < 0 ? "不提醒" : n == 0 ? "开始时" : "提前 \(n) 分钟").tag(n)
+                            Text("不提醒").tag(nil as Int?)
+                            ForEach(Array(Set(ReminderOptions.minutes + [event.reminderMinutes ?? 0])).sorted(), id: \.self) { n in
+                                Text(n < 0 ? "保留原提醒时间" : ReminderOptions.label(n)).tag(Optional(n))
                             }
+                        }
+                        if let alarm = event.reminderDate {
+                            Text("提醒时间  " + posix.string(from: alarm)).font(.caption).foregroundStyle(.secondary)
                         }
                         Picker("重复", selection: Binding(get: { event.recurrence ?? "none" }, set: { value in
                             event.recurrence = value == "none" ? nil : value
@@ -242,7 +278,7 @@ struct EventReviewView: View {
                         .disabled(event.validationMessage != nil)
                 }.padding(16)
             }
-        }.frame(width: 450, height: 510)
+        }.frame(width: 450, height: 540)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }

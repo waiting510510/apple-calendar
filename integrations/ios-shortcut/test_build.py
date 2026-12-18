@@ -9,6 +9,36 @@ from build import build, PREFIX, PROVIDERS, MINUTES_PATTERN, preference_pattern,
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_onboarding(self):
+        for flags in ({},{'launcher':True}):
+            actions=build(**flags)['WFWorkflowActions']
+            kinds=[x['WFWorkflowActionIdentifier'][len(PREFIX):] for x in actions]
+            params=[x['WFWorkflowActionParameters'] for x in actions]
+            def pos(label):
+                return next(i for i,v in enumerate(params) if v.get('CustomOutputName')==label)
+            order=['欢迎使用','选定模型','首次发送选择','暂不授权','有效发送方式','首次密钥选择','密钥方式','暂不配置','完成密钥选择','偏好内容','保存偏好','首次核对提示']
+            indexes=list(map(pos,order))
+            self.assertEqual(indexes,sorted(indexes))
+            for n in ('暂不授权','暂不配置'):
+                i=pos(n)
+                self.assertEqual(kinds[i:i+4],['text.match','conditional','exit','conditional'])
+                self.assertEqual(params[i]['WFMatchTextPattern'],'^stop$')
+            self.assertIn('1/3',str(params[pos('欢迎使用')]))
+            menus=[p for p in params if '暂不设置' in p.get('WFMenuItems',[])]
+            self.assertEqual(len(menus),2)
+            for i,menu in enumerate(menus,2):
+                prompt=menu['WFMenuPrompt']['Value']
+                self.assertIn(str(i)+'/3',prompt['string'])
+                self.assertIn('模型',[v['OutputName'] for v in prompt['attachmentsByRange'].values()])
+            self.assertIn('当前时间',menus[0]['WFMenuPrompt']['Value']['string'])
+            self.assertIn('明文',menus[1]['WFMenuPrompt']['Value']['string'])
+            self.assertEqual(menus[0]['WFMenuItems'][0],'先核对或编辑原文，再发送')
+            self.assertNotIn('setclipboard',kinds)
+            self.assertEqual(sum(p.get('WFFileDestinationPath')=='Tocal-preferences-v2.txt' and p.get('CustomOutputName')=='保存偏好' for p in params),1)
+            final=next(i for i,p in enumerate(params) if p.get('WFAlertActionTitle')=='试试第一条日程')
+            self.assertEqual(kinds[final+1],'exit')
+            self.assertFalse(set(kinds[pos('首次核对提示'):final]) & {'downloadurl','getclipboard','addnewevent'})
+
     def test_settings(self):
         actions = build(launcher=True)['WFWorkflowActions']
         names = [a['WFWorkflowActionIdentifier'][len(PREFIX):] for a in actions]
@@ -40,6 +70,22 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn('WFHTTPHeaders',get)
             self.assertNotIn('OutputUUID',str(get))
 
+    def test_registered_comparison(self):
+        regex=re.compile(spec.NEWER_REGISTERED.replace(r'\z',r'\Z'))
+        values=[0,1,2,9,10,11,19,20,99,100,101,110,999,1000,1001,1999,2000,9999]
+        for x,y in itertools.product(values,repeat=2):
+            for left,right in [((x,99,100),(y,1,999)),((10,x,8),(10,y,3)),((10,20,x),(10,20,y))]:
+                pair='|'.join('.'.join(map(str,v)) for v in (left,right))
+                self.assertEqual(bool(regex.search(pair)),left<right,pair)
+
+    def test_receipt_recheck(self):
+        params=[a['WFWorkflowActionParameters'] for a in build()['WFWorkflowActions']]
+        for component,path in spec.VERSION_FILES.items():
+            self.assertEqual(sum(p.get('WFGetFilePath')==path for p in params),4)
+            self.assertEqual(sum(p.get('CustomOutputName')==component+'复核状态' for p in params),2)
+        menus=[p['WFMenuItems'] for p in params if '手动更新旧版' in p.get('WFMenuItems',[])]
+        self.assertEqual(menus,[['保留并继续','手动更新旧版','结束检查']]*4)
+
     def test_component_protocol(self):
         def matches(regex,value):
             return bool(re.search(regex.replace(r'\z',r'\Z'),value))
@@ -60,7 +106,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_update_privacy_and_order(self):
         actions=build()['WFWorkflowActions']
-        urls=[spec.RELEASE_ROOT+spec.quote(c+'.shortcut') for c in spec.COMPONENTS.values()]
+        urls=[spec.RELEASE_ROOT+spec.quote(c+'.shortcut') for c in spec.COMPONENTS.values() if c!=spec.CONNECTION_NAME]
         first=next(i for i,x in enumerate(actions) if x['WFWorkflowActionParameters'].get('CustomOutputName')=='公开版本')
         last=next(i for i,x in enumerate(actions) if x['WFWorkflowActionParameters'].get('WFAlertActionTitle')=='检查结束')
         section=actions[first:last+1]
@@ -68,7 +114,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(set(kinds)&{'getclipboard','runworkflow','documentpicker.save','removeevents','addnewevent'})
         self.assertEqual(kinds.count('getmyworkflows'),1)
         self.assertEqual(kinds.count('downloadurl'),1)
-        self.assertEqual(kinds.count('waittoreturn'),3)
+        self.assertEqual(kinds.count('waittoreturn'),2)
         self.assertEqual([a['WFWorkflowActionParameters']['WFInput'] for a in section if a['WFWorkflowActionIdentifier']==PREFIX+'openurl'],urls)
         for a in section:
             if a['WFWorkflowActionIdentifier']==PREFIX+'properties.workflow':
@@ -80,6 +126,43 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(value['WFTextActionText'],spec.text(spec.VERSIONS[component]))
             self.assertNotIn('OutputUUID',str(value))
             self.assertEqual(params[0]['WFGetFilePath'],spec.VERSION_FILES[component])
+
+    def test_update_key_guard(self):
+        actions=build()['WFWorkflowActions']
+        p=[x['WFWorkflowActionParameters'] for x in actions]
+        ids=[a['WFWorkflowActionIdentifier'][len(PREFIX):] for a in actions]
+        def find(name):
+            return [i for i,v in enumerate(p) if v.get('CustomOutputName')==name]
+        secrets={p[find(name+' 密钥')[0]]['UUID'] for name in PROVIDERS}
+        for start,end in zip(find('公开版本'),find('main安装选择')):
+            menus=[i for i in range(start,end) if '保留当前版本' in p[i].get('WFMenuItems',[])]
+            self.assertEqual(len(menus),1)
+            prompt=p[menus[0]]
+            self.assertEqual(prompt['WFMenuItems'],['保留当前版本','查看迁移步骤','已另存全部密钥，继续'])
+            self.assertEqual([x['OutputName'] for x in prompt['WFMenuPrompt']['Value']['attachmentsByRange'].values()],['服务商清单'])
+            matches=[]
+            for i in range(start,end):
+                if any(key in str(p[i]) for key in secrets):
+                    self.assertEqual(ids[i],'text.match')
+                    self.assertEqual(p[i]['WFMatchTextPattern'],r'\S')
+                    matches.append(p[i]['CustomOutputName'])
+            self.assertCountEqual(matches,[name+'已配置' for name in PROVIDERS])
+            guard=next(i for i in find('确认全部备份') if start<i<end)
+            self.assertEqual(p[guard+1]['WFCondition'],101)
+            self.assertEqual(ids[guard+2],'exit')
+        self.assertEqual(len(find('确认全部备份')),2)
+
+    def test_connection_install_is_opt_in(self):
+        for flags in ({},{'launcher':True}):
+            actions=build(**flags)['WFWorkflowActions']
+            params=[a['WFWorkflowActionParameters'] for a in actions]
+            installs=[i for i,p in enumerate(params) if p.get('WFInput')==spec.RELEASE_ROOT+spec.quote(spec.CONNECTION_NAME+'.shortcut')]
+            self.assertEqual(len(installs),2)
+            for i in installs:
+                self.assertEqual(params[i-2]['CustomOutputName'],'允许首次安装')
+                self.assertEqual(params[i-1]['WFControlFlowMode'],0)
+                self.assertTrue(any(x.get('WFMenuItems')==['返回','首次安装模型连接'] for x in params[i-16:i]))
+            self.assertTrue(any('独立模型连接 · 更新时保留' in p.get('WFMenuItems',[]) and '每次输入，不写入指令' in p.get('WFMenuItems',[]) for p in params))
 
     def test_independent_connection(self):
         a=build(connection=True)['WFWorkflowActions']
@@ -164,7 +247,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(p[pos('不额外提醒')]['WFTextActionText']['Value']['string'],'-1')
         for item in a:
             if item['WFWorkflowActionIdentifier']==PREFIX+'openurl':
-                self.assertIn(unquote(item['WFWorkflowActionParameters']['WFInput']),['shortcuts://open-shortcut?name='+spec.MAIN_NAME,*[spec.RELEASE_ROOT+t+'.shortcut' for t in spec.COMPONENTS.values()]])
+                self.assertIn(unquote(item['WFWorkflowActionParameters']['WFInput']),['shortcuts://open-shortcut?name='+spec.MAIN_NAME,'shortcuts://open-shortcut?name='+spec.CONNECTION_NAME,*[spec.RELEASE_ROOT+t+'.shortcut' for t in spec.COMPONENTS.values()]])
         self.assertEqual(build(launcher=True)['WFWorkflowName'],'Tocal 偏好设置')
         self.assertEqual(build(undo=True)['WFWorkflowName'],'Tocal 撤销')
 
@@ -415,6 +498,31 @@ class WorkflowTests(unittest.TestCase):
         for title in ('重置 Tocal 偏好？','发送给所选模型？'):
             self.assertTrue(any(a['WFWorkflowActionParameters'].get('WFAlertActionTitle')==title
                 and a['WFWorkflowActionParameters']['WFAlertActionCancelButtonShown'] for a in settings))
+
+    def test_preview_controls(self):
+        self.assertEqual(list(spec.REMINDERS.values()),['-1','0','5','10','15','30','60','120','1440','custom'])
+        actions=build()['WFWorkflowActions']
+        p=[a['WFWorkflowActionParameters'] for a in actions]
+        named={params['CustomOutputName']:params for params in p if 'CustomOutputName' in params}
+        def pattern(n):
+            return named[n]['WFMatchTextPattern'].replace(r'\z',r'\Z')
+        for day,retry,source in itertools.product((False,True),repeat=3):
+            menu=spec.review_actions(day,retry,source)
+            self.assertTrue(any(x.get('WFMenuItems')==list(menu) for x in p))
+            self.assertEqual(list(menu.values())[0],'day' if day else 'save')
+            self.assertEqual('retry' in menu.values(),retry)
+            self.assertEqual('source' in menu.values(),source)
+            v=menu['修改日程与提醒']
+            self.assertRegex(v,pattern('确认写入'))
+            self.assertRegex(v+'|智能确认',pattern('使用系统编辑器'))
+            self.assertEqual(bool(re.search(pattern('选择全天'),v)),day)
+        self.assertEqual(named['所选类型']['WFItemIndex'],named['所选时段']['WFItemIndex'])
+        self.assertEqual(named['所选类型']['WFInput']['Value']['VariableName'],'已核对类型')
+        self.assertEqual(named['全天选项优先']['text'],spec.text(dict(Type='ActionOutput',OutputUUID=named['所选类型']['UUID'],OutputName='所选类型')))
+        self.assertNotRegex('不是全天',pattern('原文含全天'))
+        self.assertRegex('明天全天',pattern('原文含全天'))
+        trigger=named['尚未写入']['UUID']
+        self.assertTrue(any(x.get('WFCondition')==101 and trigger in str(x) for x in p))
 
     def test_input_paths(self):
         actions = build()['WFWorkflowActions']

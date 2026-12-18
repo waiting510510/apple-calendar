@@ -20,7 +20,7 @@ struct ParsedEvent {
     var isAllDay = false
     var uncertain = false
     var suppressReminder = false
-    var reminderMinutes: Int? = nil    // nil=不提醒, 0=到点, N=提前 N 分钟
+    var reminderMinutes: Int? = nil    // nil=不提醒，负数表示全天切换时保留开始后的提醒
 }
 
 extension ParsedEvent {
@@ -539,6 +539,9 @@ enum Credentials {
     @Published var undoReceipt: UndoGroup?
     var undoExpiry: Task<Void, Never>?
     let review = EventReview()
+    @Published var reviewSource = UserDefaults.standard.bool(forKey: "reviewSourceBeforeSending") {
+        didSet { UserDefaults.standard.set(reviewSource, forKey: "reviewSourceBeforeSending") }
+    }
     @Published var confirmation = ConfirmationMode(rawValue: UserDefaults.standard.string(forKey: "confirmationMode") ?? "") ?? .smart {
         didSet { UserDefaults.standard.set(confirmation.rawValue, forKey: "confirmationMode") }
     }
@@ -591,6 +594,7 @@ enum Credentials {
     func add(_ input: ClipboardInput, allDay:Bool = false, editFirst:Bool = false) {
         guard !busy else { review.bringForward(); return }
         let policy = confirmation
+        let shouldEdit = editFirst || (mode == "llm" && reviewSource)
         busy = true
         lastStatus = input.isImage ? "正在识别截图文字…" : "正在识别日程…"
         Task {
@@ -598,7 +602,7 @@ enum Credentials {
             do {
                 let (original, image) = try await input.extract()
                 var text = original
-                if editFirst {
+                if shouldEdit {
                     lastStatus = "等待编辑原文"
                     guard let draft = await review.editSource(text, image: image) else {
                         lastStatus = "已取消添加"
@@ -606,7 +610,7 @@ enum Credentials {
                     }
                     text = draft
                 }
-                var edited = editFirst
+                var edited = shouldEdit
                 while true {
                     lastStatus = "正在识别日程…"
                     var events: [ParsedEvent]
@@ -907,10 +911,13 @@ extension AppDelegate: NSMenuDelegate {
         }
         menu.addItem(.separator())
         _ = action("设置…", #selector(openPreferences), ",")
+        let updates = UpdateChecker.shared
+        action(updates.busy ? "正在检查更新…" : "检查更新…", #selector(checkUpdates)).isEnabled = !updates.busy
         _ = action("关于 Tocal", #selector(aboutApp))
         _ = action("退出 Tocal", #selector(quitApp), "q")
     }
 
+    @objc private func checkUpdates() { UpdateChecker.shared.check() }
     @objc private func openPreferences() { showSettings() }
     @objc private func aboutApp() {
         NSApp.activate(ignoringOtherApps: true)
@@ -938,6 +945,7 @@ extension AppDelegate: NSMenuDelegate {
 }
 
 struct SettingsView: View {
+    @ObservedObject private var updates = UpdateChecker.shared
     @EnvironmentObject var model: TocalModel
     @State private var expanded = false
     @State private var draft = "deepseek"
@@ -956,18 +964,8 @@ struct SettingsView: View {
     @State private var error = ""
     @State private var endpoint = ""
     @State private var name = ""
-    private var panelHeight: CGFloat { (model.undoReceipt == nil ? 0 : 52) + (model.mode == "local" ? 415 : expanded ? ((customURL ? 665 : 620) + (error.isEmpty ? 0 : 48)) : 450) }
-    private let reminders = [-1,0,5,10,15,30,60,120,1440]
-
-    func reminderLabel(_ n: Int) -> String {
-        switch n {
-        case -1: return "不提醒"
-        case 0: return "日程开始时"
-        case 1440: return "提前 1 天"
-        case 60,120: return "提前 \(n/60) 小时"
-        default: return "提前 \(n) 分钟"
-        }
-    }
+    private var panelHeight: CGFloat { (model.undoReceipt == nil ? 0 : 52) + (model.mode == "local" ? 415 : expanded ? ((customURL ? 703 : 658) + (error.isEmpty ? 0 : 48)) : 488) }
+    private let reminders = [-1] + ReminderOptions.minutes
 
     func select(_ id: String) {
         draft = id
@@ -1070,11 +1068,16 @@ struct SettingsView: View {
             HStack(spacing: 12) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52,height: 52)
                 VStack(alignment: .leading,spacing: 3) {
-                    Text("Tocal").font(.title2.bold())
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text("Tocal").font(.title2.bold())
+                        Text(UpdateChecker.current).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(updates.busy ? "正在检查…" : "检查更新", action: updates.check)
+                            .buttonStyle(.link).disabled(updates.busy)
+                    }
                     Text("复制文字或截图，按 \(model.hotkeyDisplay) 添加到日历。")
                         .foregroundStyle(.secondary)
                 }
-                Spacer()
             }.padding(.horizontal,20).padding(.top,18)
             if let receipt = model.undoReceipt {
                 HStack {
@@ -1208,15 +1211,18 @@ struct SettingsView: View {
                     Text(model.mode == "llm" ? "截图在本机识别。添加时只将文字发送给所选模型。" : "图片识别和日程解析均在本机完成。")
                 }
                 Section {
-                    Picker("添加方式", selection: $model.confirmation) {
+                    if model.mode == "llm" {
+                        Toggle("发送前核对原文", isOn: $model.reviewSource).toggleStyle(.switch)
+                    }
+                    Picker("写入前确认", selection: $model.confirmation) {
                         ForEach(ConfirmationMode.allCases, id: \.self) { option in
                             Text(option.label).tag(option)
                         }
                     }.pickerStyle(.segmented)
-                    Text(model.confirmation.hint).font(.caption).foregroundStyle(.secondary)
+                    Text(model.mode == "llm" && model.reviewSource ? "原文可编辑，识别后还会核对日程。" : model.confirmation.hint).font(.caption).foregroundStyle(.secondary)
                     Picker(selection: $model.defaultReminder) {
                         ForEach(Array(Set(reminders + [model.defaultReminder])).sorted(), id: \.self) { n in
-                            Text(reminderLabel(n)).tag(n)
+                            Text(n < 0 ? "不额外提醒" : ReminderOptions.label(n)).tag(n)
                         }
                     } label: { Label("默认提醒", systemImage: "bell") }
                     HStack {

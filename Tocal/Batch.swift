@@ -201,7 +201,7 @@ struct BatchReview: View {
                     if let warning = row.warning { Text(warning).foregroundStyle(.orange) }
                     if e.uncertain || (!e.isAllDay && e.start < Date()) { Text("请核对时间").foregroundStyle(.orange) }
                     if let rule = e.recurrence { Text(["weekly":"每周","daily":"每天","monthly":"每月","yearly":"每年"][rule] ?? "重复") }
-                    if let n = e.reminderMinutes { Text(n == 0 ? "准时提醒" : "提前 \(n) 分钟") }
+                    if let alarm = e.reminderDate { Text("提醒  " + posix.string(from: alarm)) }
                 }.font(.caption).foregroundStyle(.secondary)
             }
             Spacer()

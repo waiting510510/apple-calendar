@@ -23,3 +23,5 @@ assert parse_local('今天07:30跑步')[1].hour==7
 print('CLI PASS')
 PY
 bash -n scripts/add-calendar-event.sh
+swiftc -module-cache-path "$TMPDIR/tocal-cache" Tocal/Updates.swift tests/UpdateTests.swift -o "$file.updates"
+"$file.updates"
